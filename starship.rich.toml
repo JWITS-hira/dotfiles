@@ -1,0 +1,159 @@
+"$schema" = 'https://starship.rs/config-schema.json'
+
+# 「もりもり」版。各セグメントを丸いピル形（U+E0B6 / U+E0B4）で囲み、色で情報を区別する。
+# 使い方: zshrc が STARSHIP_CONFIG をこのファイルに固定している（元の設定に戻すなら starship.toml に変える）。
+# 記号はすべて Nerd Font のグリフ（\uXXXX で記述）。ピルは個別に完結しているので、
+# 条件付きのモジュールが出ない場合でも見た目が崩れない。
+
+format = """
+$directory\
+$git_branch\
+$git_status\
+$git_state\
+$gcloud\
+$fill\
+${custom.copilot_warn}\
+${custom.copilot}\
+$terraform\
+$nodejs\
+$python\
+$docker_context\
+$cmd_duration\
+$time
+$status$character"""
+
+add_newline = true
+command_timeout = 500
+scan_timeout = 30
+
+palette = "night"
+
+# 端末の幅に応じた簡易版。zshrc の precmd フックが COLUMNS を見て --profile で切り替える
+# （80 桁未満が narrow、110 桁未満が mid、それ以上は上の format）。
+# mid は時刻・docker・node・python を省き、narrow は右側をすべて省いて 1 行目を最小限にする。
+[profiles]
+mid = """
+$directory\
+$git_branch\
+$git_status\
+$git_state\
+$gcloud\
+$fill\
+${custom.copilot_warn}\
+${custom.copilot}\
+$terraform\
+$cmd_duration
+$status$character"""
+narrow = """
+$directory\
+$git_branch\
+$git_status\
+$git_state
+$status$character"""
+
+[palettes.night]
+ink = "#1a1b26"
+dir = "#7aa2f7"
+git = "#bb9af7"
+gitst = "#e0af68"
+state = "#f7768e"
+cloud = "#ff9e64"
+tf = "#9d7cd8"
+node = "#9ece6a"
+py = "#e0af68"
+docker = "#7dcfff"
+slow = "#e0af68"
+clock = "#565f89"
+err = "#f7768e"
+ok = "#9ece6a"
+copilot = "#ff75c3"
+
+[fill]
+symbol = " "
+
+# GitHub Copilot の premium リクエスト使用済み(%)。VS Code の表示と同じ向き。取得とキャッシュは .bin/copilot-quota が担当し、
+# 閾値（既定 80%）以上になると赤いピルに切り替わる。値が取れないときは非表示。
+# 出力が空のときピルごと消すため、アイコンは symbol でなく format に直接書いている。
+[custom.copilot]
+command = "$HOME/workspace/sandbox/dotfiles/.bin/copilot-quota ok"
+when = true
+format = "([\ue0b6](fg:copilot)[ \uf09b  $output ](bg:copilot fg:ink)[\ue0b4](fg:copilot) )"
+
+[custom.copilot_warn]
+command = "$HOME/workspace/sandbox/dotfiles/.bin/copilot-quota warn"
+when = true
+format = "([\ue0b6](fg:err)[ \uf09b  $output ](bg:err fg:ink bold)[\ue0b4](fg:err) )"
+
+[directory]
+format = "[\ue0b6](fg:dir)[ $path$read_only ](bg:dir fg:ink bold)[\ue0b4](fg:dir) "
+truncation_length = 5
+truncation_symbol = "…/"
+truncate_to_repo = false
+read_only = " \uf023"
+
+[directory.substitutions]
+"~" = "\uf015  ~"
+
+[git_branch]
+symbol = "\ue0a0 "
+format = "[\ue0b6](fg:git)[ $symbol$branch(:$remote_branch) ](bg:git fg:ink)[\ue0b4](fg:git) "
+truncation_length = 24
+truncation_symbol = "…"
+
+[git_status]
+format = "([\ue0b6](fg:gitst)[ $all_status$ahead_behind ](bg:gitst fg:ink)[\ue0b4](fg:gitst) )"
+conflicted = "="
+ahead = "\uf062"
+behind = "\uf063"
+diverged = "\uf062\uf063"
+untracked = ""
+stashed = "\uf187 $count"
+modified = "!"
+staged = "+"
+renamed = "»"
+deleted = "x"
+
+[git_state]
+format = "([\ue0b6](fg:state)[ $state( $progress_current/$progress_total) ](bg:state fg:ink bold)[\ue0b4](fg:state) )"
+
+[gcloud]
+symbol = "\uf0c2  "
+format = "([\ue0b6](fg:cloud)[ $symbol$account ](bg:cloud fg:ink)[\ue0b4](fg:cloud) )"
+
+[terraform]
+symbol = "\ue69a "
+format = "[\ue0b6](fg:tf)[ $symbol$workspace ](bg:tf fg:ink)[\ue0b4](fg:tf) "
+
+[nodejs]
+symbol = "\ue718 "
+format = "[\ue0b6](fg:node)[ $symbol ](bg:node fg:ink)[\ue0b4](fg:node) "
+
+[python]
+symbol = "\ue73c "
+format = "[\ue0b6](fg:py)[ $symbol(\\($virtualenv\\)) ](bg:py fg:ink)[\ue0b4](fg:py) "
+
+[docker_context]
+symbol = "\uf308 "
+format = "[\ue0b6](fg:docker)[ $symbol$context ](bg:docker fg:ink)[\ue0b4](fg:docker) "
+
+[cmd_duration]
+min_time = 2000
+format = "[\ue0b6](fg:slow)[ \uf252 $duration ](bg:slow fg:ink)[\ue0b4](fg:slow) "
+
+[time]
+disabled = false
+time_format = "%H:%M"
+format = "[ \uf017 $time ](fg:clock)"
+
+[status]
+disabled = false
+symbol = "\uf00d"
+format = "[$symbol $status ](bold fg:err)"
+
+[character]
+success_symbol = "[❯](bold fg:ok)"
+error_symbol = "[❯](bold fg:err)"
+vimcmd_symbol = "[❮](bold fg:ok)"
+
+[line_break]
+disabled = false

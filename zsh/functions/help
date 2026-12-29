@@ -1,0 +1,158 @@
+# help [NAME]
+#   dotfiles で定義した zsh 関数とエイリアスの使い方を表示する。
+#   説明は関数ファイル先頭のコメントと zshrc のコメントをそのまま読むので、実装とずれない。
+#     help              … 定義済みの関数とエイリアスの一覧
+#     help gbclean      … gbclean の説明
+#     help gadc         … エイリアスの展開先と説明（展開先の tldr も続けて表示）
+#     help fd           … dotfiles に無いものは tldr / man を引く
+#     help git commit   … 2 語以上はサブコマンドとして引く
+#   dotfiles に無い名前は tldr → man → whence の順にフォールバックする。
+#   終了コード: 0 = 表示した / 1 = 見つからない
+
+emulate -L zsh
+
+local dir="${${functions_source[$0]}:h}"
+if [[ ! -d "$dir" ]]; then
+  print -u2 "help: 関数ディレクトリが見つかりません: $dir"
+  return 1
+fi
+local zshrc="${dir:h:h}/zshrc"
+
+{
+
+# 関数ファイル先頭の連続したコメント行を doc 配列に読み込む（# と直後の空白 1 つを除去）
+local -a doc
+_help_read_doc() {
+  local file="$1" line
+  doc=()
+  while IFS= read -r line; do
+    [[ "$line" == '#'* ]] || break
+    doc+=("${${line#\#}# }")
+  done < "$file"
+}
+
+# zshrc の alias 行を読む。連続した alias 行の直前のコメント群をその塊の説明とし、
+# 行末コメントは個別の説明として扱う。値は ${(z)} で分解するので引用符を自前で剥がさない。
+local -A alias_body alias_note alias_group alias_lineno
+local -a alias_names
+_help_read_aliases() {
+  [[ -r "$zshrc" ]] || return 0
+  local line name nv n=0
+  local -a w group
+  while IFS= read -r line; do
+    (( n++ ))
+    if [[ "$line" == '#'* ]]; then
+      group+=("${${line#\#}# }")
+      continue
+    fi
+    if [[ "$line" == 'alias '* ]]; then
+      w=(${(z)line})
+      nv=${(Q)w[2]}
+      name=${nv%%=*}
+      [[ "$name" == "$nv" ]] && continue
+      alias_names+=("$name")
+      alias_body[$name]=${nv#*=}
+      alias_lineno[$name]=$n
+      alias_group[$name]=${(F)group}
+      [[ "${w[3]}" == '#' ]] && alias_note[$name]="${(j: :)w[4,-1]}"
+      continue
+    fi
+    # alias 行の塊が途切れたらグループコメントを捨てる
+    group=()
+  done < "$zshrc"
+}
+
+local f name
+
+# 引数なし: 一覧
+if (( ! $# )); then
+  print "== dotfiles の関数 (help NAME で詳細) =="
+  for f in "$dir"/*(N.); do
+    name=${f:t}
+    _help_read_doc "$f"
+    printf '  %-12s %s\n' "$name" "${doc[2]:-${doc[1]:-}}"
+  done
+
+  _help_read_aliases
+  if (( ${#alias_names} )); then
+    print
+    print "== dotfiles のエイリアス =="
+    for name in "${alias_names[@]}"; do
+      if [[ -n "${alias_note[$name]}" ]]; then
+        printf '  %-12s %-38s # %s\n' "$name" "${alias_body[$name]}" "${alias_note[$name]}"
+      else
+        printf '  %-12s %s\n' "$name" "${alias_body[$name]}"
+      fi
+    done
+  fi
+  return 0
+fi
+
+local target="$dir/$1"
+
+# dotfiles の関数
+if [[ -r "$target" ]]; then
+  _help_read_doc "$target"
+  if (( ! ${#doc} )); then
+    print -u2 "help: $1 に説明コメントがありません: $target"
+    return 1
+  fi
+  print -l -- "${doc[@]}"
+  print "  (定義: $target)"
+  return 0
+fi
+
+# dotfiles のエイリアス
+if (( $# == 1 )); then
+  _help_read_aliases
+  if (( ${+alias_body[$1]} )); then
+    print "$1 -> ${alias_body[$1]}"
+    [[ -n "${alias_note[$1]}" ]] && print "  ${alias_note[$1]}"
+    [[ -n "${alias_group[$1]}" ]] && print -l -- "  "${^${(f)alias_group[$1]}}
+    print "  (定義: $zshrc:${alias_lineno[$1]})"
+    # 展開先コマンドの tldr があれば続けて出す
+    local cmd=${${(z)alias_body[$1]}[1]}
+    # tldr は先頭に空行を持つのでこちらで区切りを入れない
+    if (( $+commands[tldr] )) && tldr "$cmd" >/dev/null 2>&1; then
+      tldr "$cmd"
+    fi
+    return 0
+  fi
+fi
+
+# フォールバック: tldr → man → whence
+# 2 語以上は `help git commit` → git-commit のようにサブコマンドとして扱う。
+local joined="${(j:-:)@}"
+
+# ページの有無を判定する手段が tldr に無いので、一度空撃ちして成否を見る。
+# キャッシュ参照だけなので実行コストは無視できる。色を残すため出力は捕捉しない。
+if (( $+commands[tldr] )) && tldr "$@" >/dev/null 2>&1; then
+  tldr "$@"
+  return 0
+fi
+if man -w "$joined" >/dev/null 2>&1; then
+  man "$joined"
+  return 0
+fi
+if (( $# == 1 )) && whence -v "$1" >/dev/null 2>&1; then
+  whence -v "$1"
+  print "  man が無いので $1 --help を試してください"
+  return 0
+fi
+
+# コマンド自体は存在するがページが無い場合は次の一手を示す
+if (( $# > 1 )) && whence -v "$1" >/dev/null 2>&1; then
+  print -u2 "help: $joined の tldr / man が見つかりません"
+  print -u2 "  $1 help $2 か $1 $2 --help を試してください"
+  return 1
+fi
+
+print -u2 "help: 不明な名前: $*"
+(( ${#alias_names} )) || _help_read_aliases
+print -u2 "dotfiles の関数: ${(j:, :)${(f)$(print -l "$dir"/*(N.:t))}}"
+(( ${#alias_names} )) && print -u2 "dotfiles のエイリアス: ${(j:, :)alias_names}"
+return 1
+
+} always {
+  unfunction -m '_help_read_*'
+}

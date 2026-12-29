@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+echo "==> Updating apt package lists..."
+sudo apt update
+
+echo "==> Installing base packages (build-essential, curl, unzip, ca-certificates, git)..."
+sudo apt install -y \
+  build-essential \
+  curl \
+  unzip \
+  ca-certificates \
+  git
+
+if ! command -v brew &> /dev/null; then
+  echo "==> Installing Homebrew..."
+  NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+else
+  echo "==> Homebrew already installed, skipping."
+fi
+
+echo "==> Configuring Homebrew shell environment..."
+BREW_SHELLENV='eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"'
+if ! grep -qF "$BREW_SHELLENV" "$HOME/.bashrc" 2>/dev/null; then
+  echo "$BREW_SHELLENV" >> "$HOME/.bashrc"
+fi
+eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+
+echo "==> Installing zoxide..."
+brew install -y zoxide
+
+echo "==> Configuring zoxide shell environment..."
+ZOXIDE_INIT='eval "$(zoxide init bash)"'
+if ! grep -qF "$ZOXIDE_INIT" "$HOME/.bashrc" 2>/dev/null; then
+  echo "$ZOXIDE_INIT" >> "$HOME/.bashrc"
+fi
+
+echo "==> Installing eza..."
+brew install -y eza
+
+echo "==> Installing fd..."
+brew install -y fd
+
+echo "==> Installing fzf..."
+brew install -y fzf
+
+echo "==> Configuring fzf shell environment..."
+FZF_INIT='eval "$(fzf --bash)"'
+if ! grep -qF "$FZF_INIT" "$HOME/.bashrc" 2>/dev/null; then
+  echo "$FZF_INIT" >> "$HOME/.bashrc"
+fi
+
+echo "==> Installing gh..."
+brew install -y gh
+
+echo "==> Installing ripgrep..."
+brew install -y ripgrep
+
+echo "==> Installing bat..."
+brew install -y bat
+
+echo "==> Installing tealdeer (tldr)..."
+brew install -y tealdeer
+
+echo "==> Updating tldr cache..."
+tldr --update
+
+echo "==> Installing jq..."
+brew install -y jq
+
+echo "==> Installing Google Cloud SDK..."
+brew install -y --cask google-cloud-sdk
+
+echo "==> Installing zsh..."
+brew install -y zsh
+
+echo "==> Switching default shell to zsh..."
+BREW_ZSH="$(command -v zsh)"
+if ! grep -qF "$BREW_ZSH" /etc/shells 2>/dev/null; then
+  echo "$BREW_ZSH" | sudo tee -a /etc/shells > /dev/null
+fi
+if [ "$(getent passwd "$USER" | cut -d: -f7)" != "$BREW_ZSH" ]; then
+  sudo chsh -s "$BREW_ZSH" "$USER"
+fi
+
+if [ ! -d "$HOME/.oh-my-zsh" ]; then
+  echo "==> Installing oh-my-zsh..."
+  RUNZSH=no CHSH=no KEEP_ZSHRC=yes sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"
+else
+  echo "==> oh-my-zsh already installed, skipping."
+fi
+
+echo "==> Installing starship..."
+brew install -y starship
+
+ZSH_CUSTOM="$HOME/.oh-my-zsh/custom"
+
+echo "==> Installing zsh-autosuggestions..."
+if [ ! -d "$ZSH_CUSTOM/plugins/zsh-autosuggestions" ]; then
+  git clone https://github.com/zsh-users/zsh-autosuggestions "$ZSH_CUSTOM/plugins/zsh-autosuggestions"
+else
+  echo "==> zsh-autosuggestions already installed, skipping."
+fi
+
+echo "==> Installing zsh-syntax-highlighting..."
+if [ ! -d "$ZSH_CUSTOM/plugins/zsh-syntax-highlighting" ]; then
+  git clone https://github.com/zsh-users/zsh-syntax-highlighting "$ZSH_CUSTOM/plugins/zsh-syntax-highlighting"
+else
+  echo "==> zsh-syntax-highlighting already installed, skipping."
+fi
+
+echo "==> Linking zshrc..."
+ZSHRC_SRC="$SCRIPT_DIR/zshrc"
+ZSHRC_DEST="$HOME/.zshrc"
+if [ -L "$ZSHRC_DEST" ] && [ "$(readlink -f "$ZSHRC_DEST")" = "$ZSHRC_SRC" ]; then
+  echo "==> zshrc already linked, skipping."
+else
+  if [ -e "$ZSHRC_DEST" ] || [ -L "$ZSHRC_DEST" ]; then
+    mv "$ZSHRC_DEST" "$ZSHRC_DEST.bak"
+  fi
+  ln -s "$ZSHRC_SRC" "$ZSHRC_DEST"
+fi
+
+echo "==> Linking starship.rich.toml to ~/.config/starship.toml..."
+STARSHIP_SRC="$SCRIPT_DIR/starship.rich.toml"
+STARSHIP_DEST="$HOME/.config/starship.toml"
+mkdir -p "$HOME/.config"
+if [ -L "$STARSHIP_DEST" ] && [ "$(readlink -f "$STARSHIP_DEST")" = "$STARSHIP_SRC" ]; then
+  echo "==> starship.toml already linked, skipping."
+else
+  if [ -e "$STARSHIP_DEST" ] || [ -L "$STARSHIP_DEST" ]; then
+    mv "$STARSHIP_DEST" "$STARSHIP_DEST.bak"
+  fi
+  ln -s "$STARSHIP_SRC" "$STARSHIP_DEST"
+fi
+
+echo "==> Installing mise..."
+brew install -y mise
+
+echo "==> Configuring mise shell environment..."
+MISE_INIT='eval "$(mise activate bash)"'
+if ! grep -qF "$MISE_INIT" "$HOME/.bashrc" 2>/dev/null; then
+  echo "$MISE_INIT" >> "$HOME/.bashrc"
+fi
+
+echo "==> Installing uv via mise..."
+mise use -g uv
+
+echo "==> Installing terraform via mise..."
+mise use -g terraform
+
+echo "==> Installing node via mise..."
+mise use -g node@lts
+
+echo "==> Installing pnpm via mise..."
+mise use -g pnpm
+
+echo "==> Installing python via mise..."
+mise use -g python
+
+echo "==> Preventing mise from managing gcloud (managed via brew instead)..."
+mise settings add disable_tools gcloud
+
+echo "==> Installing recommended VSCode extensions..."
+if command -v code &> /dev/null; then
+  for ext in $(jq -r '.recommendations[]' "$SCRIPT_DIR/.vscode/extensions.json"); do
+    code --install-extension "$ext"
+  done
+else
+  echo "==> 'code' command not found, skipping VSCode extension install."
+  echo "    (Connect once via VSCode Remote-WSL, then re-run this script.)"
+fi
+
+echo "==> Configuring VSCode machine settings (Remote-WSL)..."
+VSCODE_MACHINE_DIR="$HOME/.vscode-server/data/Machine"
+if [ -d "$HOME/.vscode-server" ]; then
+  mkdir -p "$VSCODE_MACHINE_DIR"
+  SETTINGS_DEST="$VSCODE_MACHINE_DIR/settings.json"
+  [ -f "$SETTINGS_DEST" ] || printf '%s\n' '{}' > "$SETTINGS_DEST"
+
+  SETTINGS_WORK="$(mktemp -d)"
+  trap 'rm -rf "$SETTINGS_WORK"' EXIT
+
+  # $HOME を展開したテンプレートは一時ファイルへ書き出す。
+  # echo を経由しないのは、シェルによっては echo がバックスラッシュ列を
+  # 展開してしまい（zsh の組み込み echo など）、files.eol の "\n" が
+  # 生の改行になって JSON が壊れるため。
+  sed "s#\$HOME#$HOME#g" "$SCRIPT_DIR/.vscode/machine-settings.json" > "$SETTINGS_WORK/rendered.json"
+
+  # マージ結果が妥当な JSON であることを確認できて初めて上書きする。
+  # (jq が失敗した出力をそのまま mv すると settings.json が空になる)
+  if jq -s '.[0] * .[1]' "$SETTINGS_DEST" "$SETTINGS_WORK/rendered.json" > "$SETTINGS_WORK/merged.json" \
+    && jq empty "$SETTINGS_WORK/merged.json"; then
+    cp "$SETTINGS_WORK/merged.json" "$SETTINGS_DEST"
+  else
+    echo "==> Failed to merge VSCode machine settings; existing settings.json left untouched." >&2
+    exit 1
+  fi
+else
+  echo "==> ~/.vscode-server not found, skipping VSCode machine settings."
+  echo "    (Connect once via VSCode Remote-WSL, then re-run this script.)"
+fi
+
+echo "==> Setup complete."

@@ -1,0 +1,112 @@
+# eofcheck [FILE...] [-a|--all] [-c|--changed] [-h|--help]
+#   ファイル末尾の改行がちょうど 1 つあるかを確認する。
+#     - 改行なし / 末尾に空行あり を NG として報告
+#     - 空ファイルとバイナリは SKIP
+#   ファイル指定時はそれだけを見る（追跡済みでも git 管理外でも可）。
+#   ファイル省略時の対象は次のとおり。
+#     (既定)         git 管理外（untracked）のファイル
+#     -a|--all       追跡済み + git 管理外のすべて
+#     -c|--changed   HEAD から変更のあるファイル + git 管理外
+#   終了コード: 0 = 全て OK / 1 = NG が 1 件以上 / 2 = 実行環境エラー
+
+emulate -L zsh
+
+local -a files args
+local root="" f target last2 arg mode=untracked
+local -i ok=0 ng=0 skip=0
+
+for arg in "$@"; do
+  case "$arg" in
+    -h|--help)    help eofcheck; return 0 ;;
+    -a|--all)     mode=all ;;
+    -c|--changed) mode=changed ;;
+    -*) print -u2 "eofcheck: 不明なオプション: $arg"; return 2 ;;
+    *)  args+=("$arg") ;;
+  esac
+done
+
+# grep が引けないと全件バイナリ扱いで黙って通ってしまうため先に確認する
+command -v grep >/dev/null 2>&1 || {
+  print -u2 "eofcheck: grep が見つかりません"
+  return 2
+}
+
+if (( ${#args} )); then
+  files=("${args[@]}")
+else
+  root=$(git rev-parse --show-toplevel 2>/dev/null) || {
+    print -u2 "eofcheck: git リポジトリの中で実行するか、ファイルを引数で指定してください"
+    return 2
+  }
+
+  # mode ごとの対象一覧を NUL 区切りで流す
+  _eofcheck_list() {
+    case "$mode" in
+      all)
+        git -C "$root" ls-files --cached --others --exclude-standard -z
+        ;;
+      changed)
+        # 削除されたファイルは除く。HEAD が無い（コミット前）リポジトリでは差分を取らない。
+        if git -C "$root" rev-parse --verify -q HEAD >/dev/null; then
+          git -C "$root" diff --name-only --diff-filter=d -z HEAD
+        fi
+        git -C "$root" ls-files --others --exclude-standard -z
+        ;;
+      *)
+        git -C "$root" ls-files --others --exclude-standard -z
+        ;;
+    esac
+  }
+
+  # -z + read -d '' で改行や日本語を含むパスも安全に受け取る
+  while IFS= read -r -d '' f; do
+    files+=("$f")
+  done < <(_eofcheck_list)
+  unfunction _eofcheck_list
+
+  # changed は差分と untracked が重なりうるので重複を落とす
+  files=("${(u)files[@]}")
+fi
+
+if (( ! ${#files} )); then
+  # どこを見て空だったのかが分かるようにリポジトリを添える
+  if [[ -n "$root" ]]; then
+    print "対象ファイルがありません (mode=$mode: $root)"
+    print "  .gitignore で無視されるファイルは対象外です"
+  else
+    print "対象ファイルがありません"
+  fi
+  return 0
+fi
+
+print "== 末尾の改行を確認 (対象 ${#files} 件${root:+ / mode=$mode}) =="
+for f in "${files[@]}"; do
+  target=${root:+$root/}$f
+
+  if [[ ! -f "$target" ]]; then
+    print "SKIP  $f  (ファイルではありません)"; (( skip++ )); continue
+  fi
+  if [[ ! -s "$target" ]]; then
+    print "SKIP  $f  (空ファイル)"; (( skip++ )); continue
+  fi
+  if ! LC_ALL=C grep -qI '' "$target"; then
+    print "SKIP  $f  (バイナリ)"; (( skip++ )); continue
+  fi
+
+  # 末尾 2 バイトを 1 回で取得する。
+  # コマンド置換は末尾の改行を落とすので、番兵 x を付けてから外す。
+  last2=$(tail -c 2 "$target"; printf x)
+  last2=${last2%x}
+  case "$last2" in
+    $'\n\n' | $'\n')
+      # 改行が 2 つ以上、または改行 1 文字だけのファイル
+      print "NG    $f  (末尾に余分な改行があります)"; (( ng++ )) ;;
+    *$'\n')
+      print "OK    $f"; (( ok++ )) ;;
+    *)
+      print "NG    $f  (末尾に改行がありません)"; (( ng++ )) ;;
+  esac
+done
+
+print "== OK: $ok / NG: $ng / SKIP: $skip =="
+(( ng == 0 ))

@@ -1,0 +1,20 @@
+# gconff
+#   gcloud の configuration を fzf で選んで activate する（gconfa の対話版）。
+#   一覧にはアカウントとプロジェクトを併記し、現在有効なものには * を付ける。
+#   fzf で Esc / Ctrl-C したときは何もしない。
+
+emulate -L zsh
+
+(( $+commands[gcloud] )) || { print -u2 "gconff: gcloud が見つかりません"; return 1 }
+
+local line
+line=$(
+  gcloud config configurations list \
+    --format='value(is_active,name,properties.core.account,properties.core.project)' |
+    awk -F'\t' '{ printf "%s\t%s\t%s\t%s\n", ($1 == "True" ? "*" : " "), $2, $3, $4 }' |
+    fzf --delimiter=$'\t' --with-nth=1,2,3,4 --prompt='configuration> '
+) || return 0
+
+[[ -n "$line" ]] || return 0
+local -a fields=("${(@ps:\t:)line}")
+gcloud config configurations activate "${fields[2]}"

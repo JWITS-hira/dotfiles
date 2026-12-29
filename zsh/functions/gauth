@@ -1,0 +1,16 @@
+# gauth [gcloud auth login のオプション...]
+#   gcloud の認証と ADC（Application Default Credentials）を 1 回のブラウザ認証で同時に更新する。
+#     gcloud auth login --update-adc と同じ。追加の引数はそのまま gcloud に渡す。
+#   --update-adc が無い古い gcloud では auth login と application-default login を順に実行する。
+#   ADC のクォータプロジェクトが要る場合は
+#     gcloud auth application-default set-quota-project <PROJECT_ID>
+
+emulate -L zsh
+
+(( $+commands[gcloud] )) || { print -u2 "gauth: gcloud が見つかりません"; return 1 }
+
+if gcloud auth login --help 2>/dev/null | grep -q -- '--update-adc'; then
+  gcloud auth login --update-adc "$@"
+else
+  gcloud auth login "$@" && gcloud auth application-default login
+fi

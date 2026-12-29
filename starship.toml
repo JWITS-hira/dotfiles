@@ -1,0 +1,30 @@
+"$schema" = 'https://starship.rs/config-schema.json'
+
+format = """$directory$nodejs$python$terraform$cmd_duration$character"""
+
+[directory]
+style = "blue bold"
+format = "[$path]($style) "
+truncation_length = 3
+truncation_symbol = "…/"
+
+[nodejs]
+# Nerd Font の nf-dev-nodejs_small (U+E718)。
+# 旧設定の ⬢ (U+2B22) は UDEV Gothic NF にも含まれず、Segoe UI Symbol
+# （プロポーショナル）へフォールバックして桁幅がずれ、表示が崩れていた。
+symbol = " "
+
+# python / terraform は starship 既定では絵文字（🐍 / 💠）。
+# 等幅に揃えるため Nerd Font グリフを明示指定する。
+[python]
+symbol = " "
+
+[terraform]
+symbol = " "
+
+[cmd_duration]
+min_time = 2000
+
+[character]
+success_symbol = "[❯](green)"
+error_symbol = "[❯](red)"

@@ -1,0 +1,11 @@
+{
+  "recommendations": [
+    "hashicorp.terraform",
+    "charliermarsh.ruff",
+    "ms-python.python",
+    "ms-python.vscode-pylance",
+    "astral-sh.ty",
+    "redhat.vscode-yaml",
+    "tamasfe.even-better-toml"
+  ]
+}

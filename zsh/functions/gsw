@@ -1,0 +1,28 @@
+# gsw [git switch の引数...]
+#   引数なし: ローカルブランチを新しい順に fzf で選んで switch する（右にコミットログを表示）。
+#   引数あり: そのまま git switch に渡す（oh-my-zsh の gsw='git switch' と同じ）。
+#   fzf で Esc / Ctrl-C したときは何もしない。
+
+emulate -L zsh
+
+if (( $# > 0 )); then
+  git switch "$@"
+  return
+fi
+
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || {
+  print -u2 "gsw: git リポジトリ内で実行してください"
+  return 1
+}
+
+local line
+line=$(
+  git for-each-ref --sort=-committerdate refs/heads \
+    --format='%(HEAD)%09%(refname:short)%09%(committerdate:relative)%09%(subject)' |
+    fzf --delimiter=$'\t' --with-nth=1,2,3,4 \
+      --prompt='switch> ' --preview='git log --oneline --color -20 {2}' --preview-window=right:60%
+) || return 0
+
+[[ -n "$line" ]] || return 0
+local -a fields=("${(@ps:\t:)line}")
+git switch "${fields[2]}"

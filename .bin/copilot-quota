@@ -1,0 +1,42 @@
+#!/bin/sh
+# copilot-quota [ok|warn|raw]
+#   GitHub Copilot の premium リクエストの使用済み割合(%)を starship のプロンプト用に出力する。
+#   VS Code の「n% 使用済み」と同じ向き（小数は切り捨て）。
+#     ok   … 使用済みが閾値(既定 80%)未満のときだけ「69%」の形式で出力
+#     warn … 使用済みが閾値以上のときだけ出力
+#     raw  … 値をそのまま出力
+#   値は gh の未公開 API (/copilot_internal/user) から取得し、10 分キャッシュする。
+#   プロンプトを待たせないよう、取得はバックグラウンドで行い、常にキャッシュだけを読む。
+#   初回やログイン前・取得失敗時は何も出力しない（starship 側でモジュールが非表示になる）。
+#   環境変数: COPILOT_QUOTA_WARN=80（閾値）、COPILOT_QUOTA_TTL_MIN=10（キャッシュ分数）
+
+mode="${1:-raw}"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/copilot-quota"
+ttl="${COPILOT_QUOTA_TTL_MIN:-10}"
+warn="${COPILOT_QUOTA_WARN:-80}"
+
+recent() { [ -n "$(find "$1" -mmin "-$2" 2>/dev/null)" ]; }
+
+# キャッシュが無い・古いときだけバックグラウンドで更新する。lock は取得失敗時の連打を 1 分間防ぐ。
+if ! recent "$cache" "$ttl" && ! recent "$cache.lock" 1 && command -v gh >/dev/null 2>&1; then
+  mkdir -p "$(dirname "$cache")"
+  : > "$cache.lock"
+  (
+    gh api /copilot_internal/user \
+      --jq '.quota_snapshots.premium_interactions | select(.unlimited | not) | .percent_remaining | 100 - . | floor' \
+      > "$cache.tmp" \
+      && [ -s "$cache.tmp" ] && mv "$cache.tmp" "$cache"
+    rm -f "$cache.tmp"
+  ) </dev/null >/dev/null 2>&1 &
+fi
+
+[ -s "$cache" ] || exit 0
+pct="$(cat "$cache")"
+case "$pct" in ''|*[!0-9]*) exit 0 ;; esac
+
+case "$mode" in
+  ok)   [ "$pct" -lt "$warn" ] && printf '%s%%' "$pct" ;;
+  warn) [ "$pct" -ge "$warn" ] && printf '%s%%' "$pct" ;;
+  *)   printf '%s' "$pct" ;;
+esac
+exit 0

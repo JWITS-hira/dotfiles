@@ -1,0 +1,142 @@
+# gbclean [base] [-a|--all] [-r|--keep-release] [-y|--yes] [--no-pr] [-n|--dry-run] [-h|--help]
+#   ローカルブランチの掃除。
+#     1. base にマージ済みのブランチを削除（安全側の `-d`）
+#     2. PR がクローズ済み（マージされずに閉じられた）ブランチを削除
+#        未マージなので `-D`。既定では一覧を表示して確認を取る（-y で省略）。
+#   -a/--all: base と保護ブランチ以外のローカルブランチをすべて強制削除（-D）。
+#             マージ状況・PR は見ず、既定では一覧を表示して確認を取る（-y で省略）。
+#   -r/--keep-release: base・保護ブランチ・release/* 以外のローカルブランチをすべて強制削除（-D）。
+#             -a と同様に一覧表示のうえ確認を取る（-y で省略）。
+#   base 省略時は develop があれば develop、なければ main。
+#   main / master / develop は常に保護。PR 判定には gh を使用。
+
+emulate -L zsh
+
+local base="" arg
+local assume_yes=0 use_pr=1 dry_run=0 all=0 keep_release=0
+for arg in "$@"; do
+  case "$arg" in
+    -h|--help)    help gbclean; return 0 ;;
+    -y|--yes)     assume_yes=1 ;;
+    -a|--all)     all=1 ;;
+    -r|--keep-release) all=1; keep_release=1 ;;
+    --no-pr)      use_pr=0 ;;
+    -n|--dry-run) dry_run=1 ;;
+    -*) print -u2 "gbclean: 不明なオプション: $arg"; return 2 ;;
+    *)  base="$arg" ;;
+  esac
+done
+
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || {
+  print -u2 "gbclean: git リポジトリではありません"; return 1
+}
+
+if [[ -z "$base" ]]; then
+  if git show-ref --verify --quiet refs/heads/develop; then
+    base="develop"
+  else
+    base="main"
+  fi
+fi
+git show-ref --verify --quiet "refs/heads/$base" || {
+  print -u2 "gbclean: ブランチが存在しません: $base"; return 1
+}
+
+git switch "$base" || return 1
+git fetch --prune || return 1
+
+local -a protect=("$base" main master develop)
+
+if (( all )); then
+  local -a all_targets
+  all_targets=(${(f)"$(git branch --format='%(refname:short)')"})
+  all_targets=(${all_targets:|protect})
+  (( keep_release )) && all_targets=(${all_targets:#release/*})
+  if (( ! ${#all_targets} )); then
+    print "削除対象のブランチはありません"
+    return 0
+  fi
+  if (( keep_release )); then
+    print "== release/* 以外のローカルブランチ（強制削除） =="
+  else
+    print "== 全ローカルブランチ（強制削除） =="
+  fi
+  printf '  %s\n' "${all_targets[@]}"
+  if (( dry_run )); then
+    print "  (dry-run: 削除しません)"
+    return 0
+  fi
+  if (( ! assume_yes )); then
+    if ! read -q "?これらを削除しますか? [y/N] "; then
+      print "\n中止しました"
+      return 1
+    fi
+    print
+  fi
+  git branch -D "${all_targets[@]}"
+  return
+fi
+
+# 1) base にマージ済みのブランチ
+local -a merged targets
+merged=(${(f)"$(git branch --format='%(refname:short)' --merged "$base")"})
+targets=(${merged:|protect})
+if (( ${#targets} )); then
+  print "== マージ済みブランチ =="
+  printf '  %s\n' "${targets[@]}"
+  if (( dry_run )); then
+    print "  (dry-run: 削除しません)"
+  else
+    git branch -d "${targets[@]}"
+  fi
+else
+  print "マージ済みの削除対象はありません"
+fi
+
+(( use_pr )) || return 0
+command -v gh >/dev/null 2>&1 || {
+  print -u2 "gbclean: gh が見つからないため PR クローズ分はスキップします"; return 0
+}
+
+# 2) クローズ済み（未マージ）PR のヘッドブランチ
+local out
+if ! out=$(gh pr list --state closed --limit "${GBCLEAN_PR_LIMIT:-200}" \
+      --json number,headRefName,mergedAt \
+      --jq '.[] | select(.mergedAt == null) | "\(.number)\t\(.headRefName)"' 2>&1); then
+  print -u2 "gbclean: gh pr list に失敗しました: $out"
+  return 1
+fi
+
+local -a del_branches del_labels
+local row num br
+for row in ${(f)out}; do
+  num=${row%%$'\t'*}
+  br=${row#*$'\t'}
+  [[ -n "$br" && "$br" != "$num" ]] || continue
+  (( ${protect[(Ie)$br]} )) && continue
+  (( ${del_branches[(Ie)$br]} )) && continue
+  git show-ref --verify --quiet "refs/heads/$br" || continue
+  del_branches+=("$br")
+  del_labels+=("$br  (PR #$num closed)")
+done
+
+if (( ! ${#del_branches} )); then
+  print "クローズ済み PR の残存ブランチはありません"
+  return 0
+fi
+
+print "== クローズ済み PR のブランチ（未マージ・強制削除） =="
+printf '  %s\n' "${del_labels[@]}"
+if (( dry_run )); then
+  print "  (dry-run: 削除しません)"
+  return 0
+fi
+
+if (( ! assume_yes )); then
+  if ! read -q "?これらを削除しますか? [y/N] "; then
+    print "\n中止しました"
+    return 1
+  fi
+  print
+fi
+git branch -D "${del_branches[@]}"
